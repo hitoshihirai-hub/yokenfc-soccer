@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>YOKENFC - 8人制サッカー</title>
+<style>
+  html,body{margin:0;padding:0;background:#1b1b1b;color:#eee;font-family:"Segoe UI","Yu Gothic UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #wrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px}
+  canvas{background:#2e7d32;border:2px solid #111;display:block;touch-action:none;width:min(100vw - 8px, 1120px);height:auto}
+
+  /* ===== タッチ操作UI (スマホ時のみ表示) ===== */
+  #touchUI{display:none;position:fixed;left:0;right:0;bottom:0;height:170px;pointer-events:none;z-index:50}
+  body.touch #touchUI{display:block}
+  #joy{position:absolute;left:18px;bottom:18px;width:130px;height:130px;border-radius:50%;
+       background:rgba(255,255,255,0.10);border:2px solid rgba(255,255,255,0.3);pointer-events:auto;touch-action:none}
+  #stick{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
+         background:rgba(255,213,79,0.85);border:2px solid #fff;transition:none}
+  #actbtns{position:absolute;right:14px;bottom:14px;display:grid;grid-template-columns:74px 74px;gap:10px;pointer-events:auto}
+  .abtn{width:74px;height:74px;border-radius:50%;border:2px solid #fff;font-size:14px;font-weight:bold;color:#fff;
+        display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;touch-action:none;user-select:none}
+  #bPass{background:rgba(25,118,210,0.85)}
+  #bShoot{background:rgba(198,40,40,0.88)}
+  #bSwitch{background:rgba(85,85,85,0.88)}
+  #bTact{background:rgba(106,27,154,0.85)}
+  .abtn:active{filter:brightness(1.4)}
+  /* スマホでは説明テキストのHUDを隠してコンパクトに */
+  body.touch .hideMobile{display:none}
+  #hud{display:flex;gap:14px;align-items:center;font-size:13px;flex-wrap:wrap;justify-content:center;max-width:1120px}
+  #hud b{color:#ffd54f}
+  .key{background:#333;border:1px solid #555;padding:1px 6px;border-radius:4px;font-family:monospace}
+  #mode{padding:2px 10px;border-radius:12px;font-weight:bold}
+  .mode-play{background:#1976d2}
+  .mode-tact{background:#c62828}
+  .mode-replay{background:#6a1b9a}
+  #score{font-size:18px;font-weight:bold}
+  select,button{background:#333;color:#eee;border:1px solid #666;border-radius:4px;padding:2px 8px;font-size:13px}
+  button:hover{background:#444;cursor:pointer}
+  #bench{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:1120px}
+  .benchP{background:#444;border:1px solid #777;border-radius:14px;padding:3px 10px;cursor:pointer;font-size:12px}
+  .benchP:hover{background:#555}
+  .stbar{display:inline-block;width:40px;height:6px;background:#222;border-radius:3px;vertical-align:middle;margin-left:4px}
+  .stfill{height:100%;border-radius:3px;background:linear-gradient(90deg,#4caf50,#ffeb3b,#f44336)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div id="score"><span style="color:#90caf9">YOKENFC</span> <span id="sa">0</span> - <span id="sb">0</span> <span style="color:#ef9a9a">OPPONENT</span></div>
+    <div>⏱ <span id="clock">00:00</span> / <span id="half">前半</span></div>
+    <div id="mode" class="mode-play">プレー</div>
+    <div>難易度:
+      <select id="diff">
+        <option value="easy">やさしい</option>
+        <option value="normal" selected>ふつう</option>
+        <option value="hard">むずかしい</option>
+      </select>
+    </div>
+    <button id="replayBtn">▶ 直近5秒リプレイ</button>
+    <button id="pauseBtn">⏸ 一時停止(P)</button>
+    <button id="ctrlToggle">🎮 操作ボタン表示</button>
+  </div>
+  <div id="hud" class="hideMobile">
+    <span class="key">←↑↓→</span>移動 <span class="key">Space</span>パス/タックル <span class="key">Shift</span>シュート
+    <span class="key">A</span>選手切替 <span class="key">T</span>戦術 <span class="key">F</span>フォメ <span class="key">R</span>リセット <span class="key">O</span>オフサイド線表示
+  </div>
+  <canvas id="cv" width="1120" height="680"></canvas>
+  <div id="hud">
+    <div class="hideMobile">ベンチ (クリックで交代対象を選択 → 続けて出場中の選手をクリック):</div>
+    <div id="bench"></div>
+  </div>
+  <div id="hud" class="hideMobile">
+    <div>戦術モード: クリックで選手の基準位置をドラッグ。アクティブ選手から各味方への<b>パスコース</b>が色分け表示 (緑=安全, 黄=リスク, 赤=遮断)。</div>
+  </div>
+</div>
+
+<!-- スマホ用タッチ操作 -->
+<div id="touchUI">
+  <div id="joy"><div id="stick"></div></div>
+  <div id="actbtns">
+    <div class="abtn" id="bTact">戦術</div>
+    <div class="abtn" id="bSwitch">選手<br>切替</div>
+    <div class="abtn" id="bShoot">シュート</div>
+    <div class="abtn" id="bPass">パス<br>奪う</div>
+  </div>
+</div>
+<script>
+"use strict";
+
+// ===== 寸法 =====
+const FIELD_W_M = 68, FIELD_H_M = 50;
+const CV = document.getElementById("cv");
+const ctx = CV.getContext("2d");
+const PX_PER_M = (CV.width - 80) / FIELD_W_M;
+const FW = FIELD_W_M * PX_PER_M;
+const FH = FIELD_H_M * PX_PER_M;
+const OX = (CV.width  - FW)/2;
+const OY = (CV.height - FH)/2;
+const GOAL_W_M = 5, PEN_W_M = 12, PEN_D_M = 9, CIR_R_M = 7;
+
+const mx = m => OX + m * PX_PER_M;
+const my = m => OY + m * PX_PER_M;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+// ===== フォーメーション =====
+// YOKENFCスタメン8名 (GK + FP7)
+const FORMATIONS = {
+  "3-3-1 (シャドー)": [
+    {role:"GK", x:3,  y:25, name:"ともや",   pos:"GK"},
+    {role:"DF", x:14, y:10, name:"のぞむ",   pos:"右SB"},
+    {role:"DF", x:12, y:25, name:"たつし",   pos:"CB"},
+    {role:"DF", x:14, y:40, name:"あさひ",   pos:"左SB"},
+    {role:"SH", x:34, y:14, name:"こういち", pos:"右シャドー"},
+    {role:"MF", x:26, y:25, name:"だいき",   pos:"CMF"},
+    {role:"SH", x:34, y:36, name:"はると",   pos:"左シャドー"},
+    {role:"FW", x:48, y:25, name:"ゆうひ",   pos:"FW"},
+  ],
+  "2-3-2": [
+    {role:"GK", x:3,  y:25, name:"ともや",   pos:"GK"},
+    {role:"DF", x:13, y:17, name:"のぞむ",   pos:"右CB"},
+    {role:"DF", x:13, y:33, name:"たつし",   pos:"左CB"},
+    {role:"MF", x:28, y:10, name:"あさひ",   pos:"右MF"},
+    {role:"MF", x:26, y:25, name:"こういち", pos:"CMF"},
+    {role:"MF", x:28, y:40, name:"だいき",   pos:"左MF"},
+    {role:"FW", x:46, y:17, name:"はると",   pos:"右FW"},
+    {role:"FW", x:46, y:33, name:"ゆうひ",   pos:"左FW"},
+  ],
+};
+let currentFormation = "3-3-1 (シャドー)";
+
+// ===== ベンチ用の名前 =====
+const BENCH_NAMES_A = ["たいが","りん","そう","けいた"];
+const BENCH_NAMES_B = ["B控1","B控2","B控3"];
+
+function roleSpec(role){
+  return {
+    speed: role==="GK"?5.0 : role==="DF"?5.8 : role==="MF"?6.2 : role==="SH"?6.4 : 6.5,
+    tackleSkill: role==="DF"?0.55 : role==="MF"?0.45 : role==="GK"?0.7 : 0.35,
+    dribbleSkill: role==="FW"?0.55 : role==="SH"?0.55 : role==="MF"?0.45 : 0.35,
+  };
+}
+
+function buildTeam(formationKey, side, color, label){
+  const f = FORMATIONS[formationKey];
+  return f.map((p,i)=>{
+    const baseX = side<0 ? p.x : FIELD_W_M - p.x;
+    const spec = roleSpec(p.role);
+    return {
+      id: label+i, role:p.role, name:p.name, pos:p.pos||p.name,
+      base:{x:baseX, y:p.y},
+      x: baseX, y: p.y, vx:0, vy:0,
+      side, color, label,
+      ...spec,
+      stamina:100, cooldown:0, onField:true,
+    };
+  });
+}
+
+function buildBench(label, names){
+  return names.map((nm,i)=>({
+    id: label+"b"+i, role:"SUB", name:nm,
+    ...roleSpec("MF"),
+    stamina:100, onField:false,
+  }));
+}
+
+// ===== 状態 =====
+const ball = { x:FIELD_W_M/2, y:FIELD_H_M/2, vx:0, vy:0, owner:null, z:0, vz:0, lastKicker:null, intendedTarget:null };
+
+const state = {
+  teamA: buildTeam(currentFormation, -1, "#42a5f5", "A"),
+  teamB: buildTeam(currentFormation, +1, "#ef5350", "B"),
+  benchA: buildBench("A", BENCH_NAMES_A),
+  benchB: buildBench("B", BENCH_NAMES_B),
+  scoreA:0, scoreB:0,
+  clock:0, half:1, halfLen:20*60,
+  paused:false,
+  mode:"play",
+  activeIdx:7,
+  message:"", messageT:0,
+  kickoffSide:-1,
+  restartTimer:0,
+  restartReason:"",
+  // オフサイド
+  showOffsideLine:true,
+  offsideLineX:null,   // 描画用
+  pendingOffside:null, // {player, atX} 判定中
+  // リプレイ
+  replay:{ buffer:[], maxLen:600, playing:false, playIdx:0, speed:0.3 },
+  // CPU難易度
+  difficulty:"normal",
+  // 交代UI
+  subSelectBench:null,
+  // セットプレー用FK
+  freeKick:null,        // {team, x, y} 直接FK相当
+  // キックオフ: キック側がボールを動かすまで相手は待機
+  kickoffWaiting:false, kickoffTeamSide:-1, kickoffHolder:null,
+};
+
+const DIFF = {
+  easy:   {oppSpeedMul:0.85, oppSkillMul:0.7,  oppReactDelay:0.6, oppAccuracy:0.85},
+  normal: {oppSpeedMul:1.0,  oppSkillMul:1.0,  oppReactDelay:0.25,oppAccuracy:1.0},
+  hard:   {oppSpeedMul:1.1,  oppSkillMul:1.25, oppReactDelay:0.05,oppAccuracy:1.15},
+};
+
+function applyDifficulty(){
+  const d = DIFF[state.difficulty];
+  state.teamB.concat(state.benchB).forEach(p=>{
+    const base = roleSpec(p.role==="SUB"?"MF":p.role);
+    p.speed = base.speed * d.oppSpeedMul;
+    p.tackleSkill = base.tackleSkill * d.oppSkillMul;
+    p.dribbleSkill = base.dribbleSkill * d.oppSkillMul;
+  });
+}
+
+function resetPositions(kickoffSide){
+  state.teamA.forEach(p=>{ if(p.onField){ p.x=p.base.x; p.y=p.base.y; p.vx=p.vy=0; }});
+  state.teamB.forEach(p=>{ if(p.onField){ p.x=p.base.x; p.y=p.base.y; p.vx=p.vy=0; }});
+  ball.x=FIELD_W_M/2; ball.y=FIELD_H_M/2; ball.vx=ball.vy=ball.vz=ball.z=0;
+  ball.owner=null; ball.lastKicker=null; ball.intendedTarget=null;
+  state.pendingOffside=null;
+  const team = kickoffSide<0 ? state.teamA : state.teamB;
+  const fw = team.find(p=>p.role==="FW" && p.onField) || team.find(p=>p.onField && p.role!=="GK");
+  if(fw){ fw.x = FIELD_W_M/2 + (kickoffSide<0?-0.5:0.5); fw.y = FIELD_H_M/2; ball.owner = fw; }
+  // キックオフ待機状態: キックする側がボールを動かすまで相手は寄せない
+  state.kickoffWaiting = true;
+  state.kickoffTeamSide = kickoffSide;
+  state.kickoffHolder = fw || null;
+}
+applyDifficulty();
+resetPositions(-1);
+
+// ===== 入力 =====
+const keys = {};
+window.addEventListener("keydown", e=>{
+  keys[e.key.toLowerCase()] = true;
+  if(e.key===" " || e.key==="Shift") e.preventDefault();
+  const k = e.key.toLowerCase();
+  if(k==="a") switchPlayer();
+  if(k==="t") toggleMode();
+  if(k==="p") togglePause();
+  if(k==="o") state.showOffsideLine = !state.showOffsideLine;
+  if(k==="r"){ state.scoreA=0; state.scoreB=0; state.clock=0; state.half=1; resetPositions(-1); }
+  if(k==="f"){
+    const ks = Object.keys(FORMATIONS);
+    const i = ks.indexOf(currentFormation);
+    currentFormation = ks[(i+1)%ks.length];
+    const f = FORMATIONS[currentFormation];
+    // フォーメーション切替は「役割」のみ更新(名前は保持) → 交代後でも選手名がズレない
+    state.teamA.forEach((p,i)=>{ if(i<f.length){ p.role=f[i].role; p.pos=f[i].pos||f[i].name; p.base.x=f[i].x; p.base.y=f[i].y; Object.assign(p, roleSpec(p.role)); }});
+    showMsg("フォーメーション: "+currentFormation);
+  }
+});
+window.addEventListener("keyup", e=>{ keys[e.key.toLowerCase()] = false; });
+
+document.getElementById("diff").addEventListener("change", e=>{
+  state.difficulty = e.target.value;
+  applyDifficulty();
+  showMsg("難易度: "+e.target.options[e.target.selectedIndex].text);
+});
+document.getElementById("pauseBtn").addEventListener("click", togglePause);
+document.getElementById("replayBtn").addEventListener("click", ()=> startReplay(5.0));
+
+// クライアント座標 → キャンバス内部座標 (CSS拡大縮小に対応)
+function toCanvasXY(e){
+  const r=CV.getBoundingClientRect();
+  const sx = CV.width / r.width, sy = CV.height / r.height;
+  return { px:(e.clientX-r.left)*sx, py:(e.clientY-r.top)*sy };
+}
+
+let dragging=null;
+CV.addEventListener("pointerdown", e=>{
+  // 交代対象が選択中ならここでは処理しない(clickで交代実行)
+  if(state.subSelectBench) return;
+  if(state.replay.playing) return;
+  const {px,py}=toCanvasXY(e);
+  if(state.mode==="tactic"){
+    let best=null,bd=1e9;
+    state.teamA.forEach(p=>{ if(!p.onField) return;
+      const d=Math.hypot(mx(p.base.x)-px, my(p.base.y)-py);
+      if(d<bd){bd=d;best=p;}
+    });
+    if(best && bd<40){ dragging=best; CV.setPointerCapture(e.pointerId); }
+  } else {
+    let best=-1,bd=1e9;
+    state.teamA.forEach((p,i)=>{ if(!p.onField||p.role==="GK") return;
+      const d=Math.hypot(mx(p.x)-px, my(p.y)-py);
+      if(d<bd){bd=d;best=i;}
+    });
+    if(best>=0) state.activeIdx=best;
+  }
+});
+CV.addEventListener("pointermove", e=>{
+  if(!dragging) return;
+  const {px,py}=toCanvasXY(e);
+  dragging.base.x = clamp((px-OX)/PX_PER_M,1,FIELD_W_M-1);
+  dragging.base.y = clamp((py-OY)/PX_PER_M,1,FIELD_H_M-1);
+});
+window.addEventListener("pointerup", ()=>{ dragging=null; });
+
+// ===== スマホ タッチ操作 =====
+const touchVec = {x:0, y:0, active:false};
+(function setupTouchControls(){
+  // タッチ端末判定を多重化(Quick Look等で誤判定しても拾えるように)
+  const coarse = window.matchMedia && (matchMedia("(pointer: coarse)").matches || matchMedia("(hover: none)").matches);
+  const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints>0 || coarse || window.innerWidth < 820;
+  if(isTouch) document.body.classList.add("touch");
+
+  // 手動トグル: 判定に失敗してもコントローラを出せる
+  const tg = document.getElementById("ctrlToggle");
+  if(tg){ tg.addEventListener("click", ()=> document.body.classList.toggle("touch")); }
+
+  // --- 仮想ジョイスティック ---
+  const joy = document.getElementById("joy");
+  const stick = document.getElementById("stick");
+  let joyId = null;
+  const R = 50; // 可動半径(px)
+  function setStick(dx,dy){
+    stick.style.left = `calc(50% + ${dx}px)`;
+    stick.style.top  = `calc(50% + ${dy}px)`;
+  }
+  function joyMove(e){
+    if(joyId===null) return;
+    const t = [...e.changedTouches||[]].find(t=>t.identifier===joyId) || (e.pointerId!==undefined?e:null);
+    const cx = (e.touches? [...e.touches].find(t=>t.identifier===joyId) : t);
+    const pt = cx || t;
+    if(!pt) return;
+    const r = joy.getBoundingClientRect();
+    let dx = pt.clientX - (r.left+r.width/2);
+    let dy = pt.clientY - (r.top +r.height/2);
+    const mag = Math.hypot(dx,dy);
+    const cl = Math.min(mag, R);
+    const nx = mag>0?dx/mag:0, ny = mag>0?dy/mag:0;
+    setStick(nx*cl, ny*cl);
+    touchVec.x = nx*(cl/R); touchVec.y = ny*(cl/R); touchVec.active = (cl/R)>0.15;
+  }
+  function joyEnd(){
+    joyId=null; touchVec.x=touchVec.y=0; touchVec.active=false; setStick(0,0);
+  }
+  joy.addEventListener("touchstart", e=>{ e.preventDefault(); joyId=e.changedTouches[0].identifier; joyMove(e); }, {passive:false});
+  joy.addEventListener("touchmove",  e=>{ e.preventDefault(); joyMove(e); }, {passive:false});
+  joy.addEventListener("touchend",   e=>{ e.preventDefault(); joyEnd(); }, {passive:false});
+  joy.addEventListener("touchcancel",e=>{ joyEnd(); });
+  // マウスでも一応動くように(PCでのテスト用)
+  joy.addEventListener("pointerdown", e=>{ if(e.pointerType==="mouse"){ joyId=-1; joy.setPointerCapture(e.pointerId);
+    const mm=ev=>{ const r=joy.getBoundingClientRect(); let dx=ev.clientX-(r.left+r.width/2), dy=ev.clientY-(r.top+r.height/2);
+      const mag=Math.hypot(dx,dy), cl=Math.min(mag,R), nx=mag>0?dx/mag:0, ny=mag>0?dy/mag:0;
+      setStick(nx*cl,ny*cl); touchVec.x=nx*(cl/R); touchVec.y=ny*(cl/R); touchVec.active=(cl/R)>0.15; };
+    const up=()=>{ joyEnd(); window.removeEventListener("pointermove",mm); window.removeEventListener("pointerup",up); };
+    window.addEventListener("pointermove",mm); window.addEventListener("pointerup",up); mm(e);
+  }});
+
+  // --- アクションボタン ---
+  function bindBtn(id, downFn){
+    const el = document.getElementById(id);
+    if(!el) return;
+    const handler = e=>{ e.preventDefault(); downFn(); };
+    el.addEventListener("touchstart", handler, {passive:false});
+    el.addEventListener("mousedown", handler);
+  }
+  bindBtn("bPass",  ()=>{ keys[" "]=true; });      // パス/タックル/トラップ
+  bindBtn("bShoot", ()=>{ keys["shift"]=true; });  // シュート
+  bindBtn("bSwitch",()=>{ switchPlayer(); });      // 選手切替
+  bindBtn("bTact",  ()=>{ toggleMode(); });        // 戦術モード切替
+})();
+
+function togglePause(){ state.paused = !state.paused; }
+function toggleMode(){
+  state.mode = state.mode==="play" ? "tactic" : "play";
+  state.paused = (state.mode==="tactic");
+  updateModeBadge();
+}
+function updateModeBadge(){
+  const el = document.getElementById("mode");
+  if(state.replay.playing){ el.textContent="リプレイ中"; el.className="mode-replay"; }
+  else if(state.mode==="tactic"){ el.textContent="戦術モード"; el.className="mode-tact"; }
+  else { el.textContent="プレー"; el.className="mode-play"; }
+}
+function switchPlayer(){
+  let best=-1,bd=1e9;
+  state.teamA.forEach((p,i)=>{ if(!p.onField||p.role==="GK") return;
+    const d=Math.hypot(p.x-ball.x,p.y-ball.y);
+    if(d<bd){bd=d;best=i;}
+  });
+  if(best>=0) state.activeIdx=best;
+}
+function showMsg(s,t=2.0){ state.message=s; state.messageT=t; }
+
+// ===== 交代UI =====
+function renderBench(){
+  const el = document.getElementById("bench");
+  el.innerHTML = "";
+  state.benchA.forEach(p=>{
+    const d = document.createElement("div");
+    d.className = "benchP";
+    d.style.border = state.subSelectBench===p ? "2px solid #ffd54f" : "1px solid #777";
+    d.innerHTML = `${p.name} <span class="stbar"><span class="stfill" style="width:${p.stamina}%"></span></span>`;
+    d.onclick = ()=>{
+      state.subSelectBench = (state.subSelectBench===p ? null : p);
+      showMsg(state.subSelectBench ? `${p.name} を出します → 出場中の選手をクリック` : "交代キャンセル");
+      renderBench();
+    };
+    el.appendChild(d);
+  });
+}
+renderBench();
+
+function attemptSubstitution(outPlayer){
+  if(!state.subSelectBench) return false;
+  const inP = state.subSelectBench;
+  // ベンチ選手を投入: outPlayerの基準位置・ロールを引き継ぐ
+  inP.onField = true;
+  inP.role = outPlayer.role;
+  Object.assign(inP, roleSpec(inP.role));
+  inP.base = {x:outPlayer.base.x, y:outPlayer.base.y};
+  inP.x = outPlayer.x; inP.y = outPlayer.y;
+  inP.vx = inP.vy = 0;
+  inP.side = outPlayer.side; inP.color = outPlayer.color; inP.label = outPlayer.label;
+  inP.cooldown = 0;
+  inP.stamina = Math.max(inP.stamina, 80);
+  // 入れ替え
+  const idx = state.teamA.indexOf(outPlayer);
+  state.teamA[idx] = inP;
+  outPlayer.onField = false;
+  if(ball.owner===outPlayer) ball.owner=inP;
+  // 元のonField選手をベンチへ
+  const bi = state.benchA.indexOf(inP);
+  state.benchA[bi] = outPlayer;
+  if(state.activeIdx===idx){ /* keep idx */ }
+  state.subSelectBench = null;
+  showMsg(`交代: ${inP.name} IN / ${outPlayer.name} OUT`);
+  renderBench();
+  return true;
+}
+
+// ===== オフサイド判定 =====
+// 守備側(=ボールに対する敵側)の後方から2人目のX位置
+function offsideLineForAttackingSide(attSide){
+  // 攻撃 side= -1なら敵=+1で守備, 守備側のゴールラインは x=FIELD_W_M
+  // 自陣ゴール最後尾(GK含む)から2番目のDF系選手のX位置を返す
+  const defTeam = attSide<0 ? state.teamB : state.teamA;
+  const onField = defTeam.filter(p=>p.onField);
+  // 守備側のゴールラインからの距離(=ゴールラインに近いほど後方)
+  const goalX = attSide<0 ? FIELD_W_M : 0;
+  // ソート: ゴールラインに近い順
+  const sorted = [...onField].sort((a,b)=> Math.abs(a.x-goalX) - Math.abs(b.x-goalX));
+  if(sorted.length<2) return goalX;
+  return sorted[1].x; // 2人目
+}
+
+function checkOffsideAtPass(kicker, target){
+  // 自陣でのパスはオフサイドなし: targetが自陣にいるならOK
+  const attSide = kicker.side;
+  const halfX = FIELD_W_M/2;
+  const targetInOwnHalf = attSide<0 ? target.x < halfX : target.x > halfX;
+  if(targetInOwnHalf) return false;
+  // ボールより前(敵ゴール寄り)にいるか
+  const targetAheadOfBall = attSide<0 ? target.x > kicker.x : target.x < kicker.x;
+  if(!targetAheadOfBall) return false;
+  const lineX = offsideLineForAttackingSide(attSide);
+  const isOffside = attSide<0 ? target.x > lineX : target.x < lineX;
+  return isOffside;
+}
+
+// ===== ボールキック =====
+const FRICTION=0.985, KICK_PASS=20, KICK_SHOOT=28, TACKLE_RANGE=1.5, CONTROL_RANGE=1.1;
+const CAPTURE_SPEED=8;   // この速度以下になるとトラップ可能(高すぎると転がる前に拾われる)
+
+function kickBall(from, tx, ty, power, isShot, targetPlayer=null){
+  ball.owner=null;
+  const dx=tx-from.x, dy=ty-from.y;
+  const spread = isShot?0.05:0.03;
+  const ang = Math.atan2(dy,dx) + (Math.random()-0.5)*spread / (from.side<0?1:DIFF[state.difficulty].oppAccuracy);
+  // ボールを蹴る方向に少し離してスタート(本人の足元から離す)
+  ball.x = from.x + Math.cos(ang)*1.0;
+  ball.y = from.y + Math.sin(ang)*1.0;
+  ball.vx = Math.cos(ang)*power;
+  ball.vy = Math.sin(ang)*power;
+  if(isShot) ball.vz = 2;
+  ball.lastKicker = from;
+  ball.captureLock = 0.45;   // 蹴った本人が拾い直すのを一時禁止
+  ball.intendedTarget = targetPlayer;
+  // オフサイド判定の予約: パスで味方を狙うなら
+  if(targetPlayer && targetPlayer.side===from.side && !isShot){
+    if(checkOffsideAtPass(from, targetPlayer)){
+      state.pendingOffside = {target:targetPlayer, kicker:from, lineX:offsideLineForAttackingSide(from.side)};
+    } else state.pendingOffside = null;
+  }
+}
+
+// ===== タックル =====
+function attemptTackle(defender, attacker){
+  const d = dist(defender, attacker);
+  if(d > TACKLE_RANGE) return;
+  const proximity = 1 - (d / TACKLE_RANGE);
+  const skill = defender.tackleSkill||0.4;
+  const resist = attacker.dribbleSkill||0.4;
+  const stealChance = clamp(0.15 + (skill-resist)*0.6 + proximity*0.35, 0.05, 0.85);
+  const looseChance = 0.20 + proximity*0.15;
+  const r = Math.random();
+  if(r < stealChance){
+    ball.owner = defender; ball.vx=ball.vy=0; attacker.cooldown=0.5;
+    state.pendingOffside=null;
+  } else if(r < stealChance + looseChance){
+    ball.owner=null;
+    const ang = Math.atan2(attacker.y-defender.y, attacker.x-defender.x) + (Math.random()-0.5)*1.2;
+    const sp = 5+Math.random()*5;
+    ball.vx=Math.cos(ang)*sp; ball.vy=Math.sin(ang)*sp;
+    state.pendingOffside=null;
+  } else {
+    defender.cooldown = Math.max(defender.cooldown, 0.4);
+  }
+}
+
+// ===== AI / 移動 =====
+function nearestOpponent(p){ const opp=p.side<0?state.teamB:state.teamA; let b=null,bd=1e9; opp.forEach(o=>{ if(!o.onField)return; const d=dist(p,o); if(d<bd){bd=d;b=o;}}); return {opp:b,d:bd}; }
+function nearestTeammate(p){ const team=p.side<0?state.teamA:state.teamB; let b=null,bd=1e9; team.forEach(o=>{ if(!o.onField||o===p||o.role==="GK") return; const d=dist(p,o); if(d<bd){bd=d;b=o;}}); return b; }
+function attackingGoalX(side){ return side<0?FIELD_W_M:0; }
+function ownGoalX(side){ return side<0?0:FIELD_W_M; }
+
+function targetForRole(p){
+  const bx = ball.x;
+  const ballAdvance = p.side<0 ? (bx-FIELD_W_M/2) : (FIELD_W_M/2-bx);
+  const shiftX = clamp(ballAdvance*0.35, -10, 10) * (-p.side);
+  const shiftY = (ball.y - FIELD_H_M/2)*0.25;
+  let tx = p.base.x + shiftX;
+  let ty = p.base.y + shiftY;
+  if(p.role==="GK"){
+    tx = p.base.x;
+    ty = clamp(ball.y, FIELD_H_M/2-4, FIELD_H_M/2+4);
+  }
+  return {x:clamp(tx,1,FIELD_W_M-1), y:clamp(ty,1,FIELD_H_M-1)};
+}
+
+function updatePlayer(p, dt, isUser){
+  if(!p.onField) return;
+  p.cooldown = Math.max(0, p.cooldown - dt);
+  // スタミナ消費 & 回復
+  const sp = Math.hypot(p.vx,p.vy);
+  const drainBase = sp*0.06 + 0.02;
+  p.stamina = clamp(p.stamina - drainBase*dt + (sp<1?0.5:0)*dt, 0, 100);
+  // スタミナによる速度低下
+  const effSpeed = p.speed * lerp(0.55, 1.0, p.stamina/100);
+
+  if(isUser){
+    let dx=0,dy=0;
+    if(keys["arrowleft"]) dx-=1;
+    if(keys["arrowright"]) dx+=1;
+    if(keys["arrowup"]) dy-=1;
+    if(keys["arrowdown"]) dy+=1;
+    // ジョイスティック(アナログ)入力を合成
+    if(touchVec.active){ dx+=touchVec.x; dy+=touchVec.y; }
+    const mag=Math.hypot(dx,dy);
+    if(mag>0.05){
+      const m = Math.min(mag,1);             // アナログ強度(0..1)
+      p.vx = dx/mag*effSpeed*m; p.vy = dy/mag*effSpeed*m;
+    } else { p.vx=0; p.vy=0; }
+    p.x = clamp(p.x+p.vx*dt, 0, FIELD_W_M);
+    p.y = clamp(p.y+p.vy*dt, 0, FIELD_H_M);
+    // 自分が蹴った直後(ロック中)は拾い直さない。速いボールも一旦は止められない。
+    const lockedSelf = (p===ball.lastKicker && ball.captureLock>0);
+    const ballSpd = Math.hypot(ball.vx,ball.vy);
+    if(ball.owner===null && !lockedSelf && dist(p,ball)<CONTROL_RANGE && ballSpd<CAPTURE_SPEED){
+      ball.owner=p; ball.vx=ball.vy=0; ball.captureLock=0;
+    }
+    return;
+  }
+
+  // キックオフ待機中: キックしない側はボールに寄らず自陣で整列して待つ
+  if(state.kickoffWaiting && p.side !== state.kickoffTeamSide){
+    const dx0=p.base.x-p.x, dy0=p.base.y-p.y, dd0=Math.hypot(dx0,dy0);
+    if(dd0>0.3){ p.vx=dx0/dd0*effSpeed*0.5; p.vy=dy0/dd0*effSpeed*0.5; }
+    else { p.vx=0; p.vy=0; }
+    p.x=clamp(p.x+p.vx*dt,0,FIELD_W_M); p.y=clamp(p.y+p.vy*dt,0,FIELD_H_M);
+    return;
+  }
+
+  // 相手AIには反応遅延
+  if(p.side>0 && p.role!=="GK"){
+    p._react = (p._react||0) - dt;
+    if(p._react>0){ p.x+=p.vx*dt; p.y+=p.vy*dt; return; }
+    p._react = DIFF[state.difficulty].oppReactDelay * (0.5+Math.random());
+  }
+
+  let tx,ty;
+  const hasBall = ball.owner===p;
+  const ballFree = ball.owner===null;
+  const myTeam = p.side<0?state.teamA:state.teamB;
+
+  if(hasBall){
+    const goalX = attackingGoalX(p.side);
+    const dirX = Math.sign(goalX-p.x);
+    tx = p.x + dirX*5;
+    ty = p.y + (FIELD_H_M/2 - p.y)*0.05;
+    const {opp,d} = nearestOpponent(p);
+    if(d<2.5 && p.cooldown<=0){
+      const mate = pickBestPassTarget(p);
+      if(mate){
+        passTo(p, mate);
+        p.cooldown=0.5;
+      }
+    }
+    const distGoal = Math.abs(goalX-p.x);
+    if(distGoal<15 && Math.abs(p.y-FIELD_H_M/2)<10 && p.cooldown<=0){
+      kickBall(p, goalX, FIELD_H_M/2+(Math.random()-0.5)*2, KICK_SHOOT, true);
+      p.cooldown=0.8;
+    }
+  } else if(ballFree){
+    let closest=null,cd=1e9;
+    myTeam.forEach(t=>{ if(!t.onField||t.role==="GK") return; const d=dist(t,ball); if(d<cd){cd=d;closest=t;}});
+    // パスの受け手(intendedTarget)は最優先でボールに走り込む。それ以外は最も近い味方が回収
+    if(p===ball.intendedTarget || closest===p){
+      // ボールの進行方向の少し先で受ける(走り込み)
+      tx=ball.x + ball.vx*0.25; ty=ball.y + ball.vy*0.25;
+    }
+    else { const t=targetForRole(p); tx=t.x; ty=t.y; }
+  } else if(ball.owner.side===p.side){
+    const t=targetForRole(p); tx=t.x; ty=t.y;
+    if(p.role==="SH"){
+      const fw = myTeam.find(o=>o.role==="FW"&&o.onField);
+      if(fw){
+        const back = p.side<0?-6:6;
+        tx = fw.x+back;
+        ty = lerp(p.base.y, FIELD_H_M/2, 0.4);
+      }
+    }
+    if(p.role==="FW") tx = p.x + (attackingGoalX(p.side)-p.x)*0.02;
+    // オフサイドにならないように調整: 攻撃側はラインを越えすぎないように
+    const lineX = offsideLineForAttackingSide(p.side);
+    if(p.role!=="GK" && p.role!=="DF"){
+      if(p.side<0 && tx > lineX-0.5) tx = lineX-0.5;
+      if(p.side>0 && tx < lineX+0.5) tx = lineX+0.5;
+    }
+  } else {
+    const opp = ball.owner;
+    let closest=null,cd=1e9;
+    myTeam.forEach(t=>{ if(!t.onField) return; const d=dist(t,opp); if(d<cd){cd=d;closest=t;}});
+    if(closest===p){
+      tx=opp.x; ty=opp.y;
+      if(dist(p,opp)<TACKLE_RANGE && p.cooldown<=0){
+        attemptTackle(p,opp);
+        p.cooldown=0.6;
+      }
+    } else { const t=targetForRole(p); tx=t.x; ty=t.y; }
+  }
+
+  if(p.role==="GK"){
+    const ogx = ownGoalX(p.side);
+    tx = ogx + (p.side<0?2:-2);
+    ty = clamp(ball.y, FIELD_H_M/2-3, FIELD_H_M/2+3);
+    if(Math.abs(ball.x-ogx)<12 && Math.abs(ball.y-FIELD_H_M/2)<8){
+      tx = clamp(ball.x, ogx+(p.side<0?1:-7), ogx+(p.side<0?7:-1));
+      ty = ball.y;
+    }
+    if(ball.owner===null && dist(p,ball)<2){ ball.owner=p; ball.vx=ball.vy=0; }
+  }
+
+  const ddx=tx-p.x, ddy=ty-p.y, dd=Math.hypot(ddx,ddy);
+  if(dd>0.1){ p.vx=ddx/dd*effSpeed; p.vy=ddy/dd*effSpeed; } else p.vx=p.vy=0;
+  p.x = clamp(p.x+p.vx*dt, 0, FIELD_W_M);
+  p.y = clamp(p.y+p.vy*dt, 0, FIELD_H_M);
+
+  if(p.role==="GK" && ball.owner===p && p.cooldown<=0){
+    const mate = pickBestPassTarget(p) || nearestTeammate(p);
+    if(mate){ passTo(p, mate); p.cooldown=1.0; }
+  }
+}
+
+// パスコース安全度 0..1 (1=安全)
+function passSafety(from, to){
+  const opp = from.side<0?state.teamB:state.teamA;
+  // 線分 from→to に対する敵の最小垂直距離
+  const dx=to.x-from.x, dy=to.y-from.y;
+  const len=Math.hypot(dx,dy)||1;
+  const ux=dx/len, uy=dy/len;
+  let minD = 99;
+  opp.forEach(o=>{ if(!o.onField) return;
+    const rx=o.x-from.x, ry=o.y-from.y;
+    const t = clamp(rx*ux+ry*uy, 0, len);
+    const px=from.x+ux*t, py=from.y+uy*t;
+    const d = Math.hypot(o.x-px, o.y-py);
+    if(d<minD) minD=d;
+  });
+  // 受け手がオフサイドなら危険
+  const off = checkOffsideAtPass(from,to);
+  let safety = clamp((minD-1.0)/4.0, 0, 1);
+  if(off) safety = Math.min(safety, 0.05);
+  return {safety, off};
+}
+
+function pickBestPassTarget(p){
+  const team = p.side<0?state.teamA:state.teamB;
+  let best=null, bs=-1e9;
+  team.forEach(o=>{
+    if(!o.onField||o===p) return;
+    const sf = passSafety(p,o);
+    if(sf.off) return;                       // オフサイドは候補外
+    const d = dist(p,o);
+    const fwd = (o.x - p.x) * (-p.side);      // 前方ほど大(攻撃方向)
+    let score = sf.safety*1.0;
+    score += Math.max(0, fwd) * 0.035;        // 前方ボーナス
+    if(d>24) score -= (d-24)*0.05;            // 遠すぎ減点
+    if(d<3.5) score -= (3.5-d)*0.08;          // 近すぎ減点(密集回避)
+    if(o.role==="GK") score -= 0.8;           // GKへの下げは最終手段
+    if(score>bs){ bs=score; best=o; }
+  });
+  return best;
+}
+
+// 目標距離まで届くパス速度(摩擦を考慮して距離に応じて強める)
+function passPowerFor(d){ return clamp(11 + d*1.4, 14, 34); }
+
+// 動く受け手の少し先を狙う + 距離に応じた強さでパス
+function passTo(from, mate){
+  const lead = 0.35;
+  const tx = mate.x + (mate.vx||0)*lead;
+  const ty = mate.y + (mate.vy||0)*lead;
+  const d = dist(from, mate);
+  kickBall(from, tx, ty, passPowerFor(d), false, mate);
+}
+
+function handleUserActions(p){
+  if(!p) return;
+  if(keys[" "]){
+    keys[" "] = false;
+    if(ball.owner===p){
+      const mate = pickBestPassTarget(p);
+      if(mate) passTo(p, mate);
+    } else {
+      if(ball.owner && ball.owner.side!==p.side && dist(p,ball.owner)<TACKLE_RANGE){
+        attemptTackle(p, ball.owner); p.cooldown=0.5;
+      } else if(!ball.owner && dist(p,ball)<CONTROL_RANGE){ ball.owner=p; }
+    }
+  }
+  if(keys["shift"]){
+    keys["shift"]=false;
+    if(ball.owner===p){
+      const gx = attackingGoalX(p.side);
+      kickBall(p, gx, FIELD_H_M/2+(Math.random()-0.5)*1.5, KICK_SHOOT, true);
+    }
+  }
+}
+
+// ===== ゴール判定 =====
+function checkGoal(){
+  const gy1=FIELD_H_M/2-GOAL_W_M/2, gy2=FIELD_H_M/2+GOAL_W_M/2;
+  if(ball.x<=0.2 && ball.y>gy1 && ball.y<gy2){
+    state.scoreB++; showMsg("⚽ 失点!");
+    state.restartTimer = 2.5; state.kickoffSide=-1;
+    // 自動リプレイ
+    setTimeout(()=>startReplay(5.0), 200);
+  } else if(ball.x>=FIELD_W_M-0.2 && ball.y>gy1 && ball.y<gy2){
+    state.scoreA++; showMsg("⚽ GOAL!! YOKENFC");
+    state.restartTimer = 2.5; state.kickoffSide=+1;
+    setTimeout(()=>startReplay(5.0), 200);
+  }
+}
+
+// ===== ボール更新 =====
+function updateBall(dt){
+  if(ball.owner){
+    const ahead = ball.owner.side<0?0.7:-0.7;
+    ball.x = ball.owner.x+ahead; ball.y = ball.owner.y; ball.z=0;
+    // オフサイド成立: ターゲットがボール受けた瞬間
+    if(state.pendingOffside && ball.owner===state.pendingOffside.target){
+      triggerOffside(state.pendingOffside);
+    }
+    return;
+  }
+  const f = Math.pow(FRICTION, dt*60);
+  ball.vx*=f; ball.vy*=f;
+  ball.x+=ball.vx*dt; ball.y+=ball.vy*dt;
+  ball.z+=ball.vz*dt; ball.vz-=6*dt;
+  if(ball.z<0){ ball.z=0; ball.vz*=-0.4; if(Math.abs(ball.vz)<0.5) ball.vz=0; }
+  if(ball.y<0){ ball.y=0; ball.vy*=-0.5; }
+  if(ball.y>FIELD_H_M){ ball.y=FIELD_H_M; ball.vy*=-0.5; }
+  checkGoal();
+  if(ball.x<-1||ball.x>FIELD_W_M+1){
+    if(state.restartTimer<=0){ ball.x=clamp(ball.x,1,FIELD_W_M-1); ball.vx*=-0.3; ball.vy*=0.5; }
+  }
+  // 蹴った直後は本人が拾い直せないようロック(自分パスの無効化を防ぐ)
+  if(ball.captureLock>0) ball.captureLock -= dt;
+  const speed = Math.hypot(ball.vx,ball.vy);
+  const all = state.teamA.concat(state.teamB);
+  let best=null,bd=CONTROL_RANGE;
+  all.forEach(p=>{
+    if(!p.onField) return;
+    if(ball.captureLock>0 && p===ball.lastKicker) return; // 蹴った本人はロック中スキップ
+    const d=dist(p,ball);
+    // 速いボールほどトラップ範囲が狭い(強いパスは止めにくい)
+    const reach = CONTROL_RANGE * (speed>CAPTURE_SPEED ? 0.6 : 1.0);
+    if(d<bd && d<reach+0.001){bd=d;best=p;}
+  });
+  // 速度がCAPTURE_SPEED以下、または相手が触れる範囲にいれば捕捉
+  if(best && (speed<CAPTURE_SPEED || bd<0.6)){
+    ball.owner=best; ball.vx=ball.vy=0; ball.captureLock=0;
+    if(state.pendingOffside && best===state.pendingOffside.target){
+      triggerOffside(state.pendingOffside);
+    } else if(best.side !== (ball.lastKicker?ball.lastKicker.side:best.side)){
+      // 守備側が触ったらオフサイド予約解除
+      state.pendingOffside=null;
+    }
+  }
+}
+
+function triggerOffside(po){
+  showMsg(`オフサイド! (${po.target.name})`, 2.5);
+  // 守備側のFK
+  const defSide = -po.kicker.side;
+  const fkx = po.lineX;
+  const fky = po.target.y;
+  state.pendingOffside=null;
+  // 守備側の最近接DFを置く
+  const team = defSide<0?state.teamA:state.teamB;
+  const ranger = team.filter(p=>p.onField&&p.role!=="GK").sort((a,b)=>Math.hypot(a.x-fkx,a.y-fky)-Math.hypot(b.x-fkx,b.y-fky))[0];
+  if(ranger){
+    ranger.x = fkx; ranger.y = fky;
+    ball.x = fkx; ball.y = fky; ball.vx=ball.vy=0; ball.owner=ranger;
+  }
+}
+
+// ===== リプレイ =====
+function recordReplayFrame(){
+  const snap = {
+    t: state.clock,
+    ball: {x:ball.x, y:ball.y, z:ball.z},
+    a: state.teamA.map(p=>({x:p.x,y:p.y,role:p.role,name:p.name,onField:p.onField,color:p.color})),
+    b: state.teamB.map(p=>({x:p.x,y:p.y,role:p.role,name:p.name,onField:p.onField,color:p.color})),
+  };
+  state.replay.buffer.push(snap);
+  if(state.replay.buffer.length > state.replay.maxLen) state.replay.buffer.shift();
+}
+function startReplay(seconds){
+  if(state.replay.buffer.length===0) return;
+  // 直近 seconds 秒分を取る (60fps想定で 60*seconds フレーム)
+  const n = Math.min(state.replay.buffer.length, Math.floor(60*seconds));
+  state.replay.playFrom = state.replay.buffer.length - n;
+  state.replay.playIdx = state.replay.playFrom;
+  state.replay.playing = true;
+  state.paused = true;
+  updateModeBadge();
+  showMsg("⏪ リプレイ (0.3倍速)", 5);
+}
+function stopReplay(){
+  state.replay.playing=false;
+  state.paused=false;
+  updateModeBadge();
+}
+
+// ===== ループ =====
+let last = performance.now();
+let frameCounter=0;
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000);
+  last=now;
+  if(state.replay.playing){
+    // リプレイ描画: 0.3倍速 = 通常60fpsに対し 18fps相当
+    drawReplayFrame();
+    state.replay._acc = (state.replay._acc||0)+dt;
+    if(state.replay._acc > 1/(60*state.replay.speed)){
+      state.replay._acc=0;
+      state.replay.playIdx++;
+      if(state.replay.playIdx >= state.replay.buffer.length){
+        stopReplay();
+        if(state.restartTimer<=0) resetPositions(state.kickoffSide);
+      }
+    }
+  } else if(!state.paused){
+    if(state.restartTimer>0){
+      state.restartTimer -= dt;
+      if(state.restartTimer<=0) resetPositions(state.kickoffSide);
+    } else {
+      state.clock += dt;
+      if(state.clock >= state.halfLen){
+        if(state.half===1){ state.half=2; state.clock=0; resetPositions(+1); showMsg("ハーフタイム"); }
+        else { state.paused=true; showMsg("試合終了"); }
+      }
+      // キックオフ: キックする側がボールを動かしたら待機解除
+      if(state.kickoffWaiting){
+        const moved = Math.hypot(ball.x-FIELD_W_M/2, ball.y-FIELD_H_M/2) > 1.5;
+        if(ball.owner!==state.kickoffHolder || ball.owner===null || moved){
+          state.kickoffWaiting = false;
+        }
+      }
+      // 味方がボールを持ったら操作をその選手に自動で移す(GKも含む)
+      if(ball.owner && ball.owner.side<0){
+        const oi = state.teamA.indexOf(ball.owner);
+        if(oi>=0) state.activeIdx = oi;
+      }
+      const userP = state.teamA[state.activeIdx];
+      handleUserActions(userP);
+      state.teamA.forEach((p,i)=> updatePlayer(p, dt, i===state.activeIdx));
+      state.teamB.forEach(p=> updatePlayer(p, dt, false));
+      updateBall(dt);
+      // オフサイドライン更新
+      state.offsideLineX = offsideLineForAttackingSide(-1); // YOKEN攻撃時
+      frameCounter++;
+      if(frameCounter%1===0) recordReplayFrame();
+    }
+    draw();
+  } else {
+    draw();
+  }
+  state.messageT = Math.max(0, state.messageT - dt);
+  // HUD
+  const mm = String(Math.floor(state.clock/60)).padStart(2,"0");
+  const ss = String(Math.floor(state.clock%60)).padStart(2,"0");
+  document.getElementById("clock").textContent = `${mm}:${ss}`;
+  document.getElementById("half").textContent = state.half===1?"前半":"後半";
+  document.getElementById("sa").textContent = state.scoreA;
+  document.getElementById("sb").textContent = state.scoreB;
+  requestAnimationFrame(loop);
+}
+
+// 操作中選手クリックで交代実行
+CV.addEventListener("click", e=>{
+  if(!state.subSelectBench) return;
+  if(state.replay.playing) return;
+  const {px,py}=toCanvasXY(e);
+  let best=null,bd=1e9;
+  state.teamA.forEach(p=>{ if(!p.onField) return;
+    const d=Math.hypot(mx(p.x)-px, my(p.y)-py);
+    if(d<bd){bd=d;best=p;}
+  });
+  if(best && bd<35) attemptSubstitution(best);
+});
+
+// ===== 描画 =====
+function drawField(){
+  ctx.fillStyle="#2e7d32"; ctx.fillRect(0,0,CV.width,CV.height);
+  for(let i=0;i<FIELD_W_M;i+=6){
+    ctx.fillStyle=(i/6)%2===0?"#2f8235":"#2c7530";
+    ctx.fillRect(mx(i),my(0),6*PX_PER_M,FH);
+  }
+  ctx.strokeStyle="#fff"; ctx.lineWidth=2;
+  ctx.strokeRect(mx(0),my(0),FW,FH);
+  ctx.beginPath(); ctx.moveTo(mx(FIELD_W_M/2),my(0)); ctx.lineTo(mx(FIELD_W_M/2),my(FIELD_H_M)); ctx.stroke();
+  ctx.beginPath(); ctx.arc(mx(FIELD_W_M/2),my(FIELD_H_M/2),CIR_R_M*PX_PER_M,0,Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(mx(FIELD_W_M/2),my(FIELD_H_M/2),0.3*PX_PER_M,0,Math.PI*2); ctx.fillStyle="#fff"; ctx.fill();
+  const py1=FIELD_H_M/2-PEN_W_M/2;
+  ctx.strokeStyle="#fff";
+  ctx.strokeRect(mx(0),my(py1),PEN_D_M*PX_PER_M,PEN_W_M*PX_PER_M);
+  ctx.strokeRect(mx(FIELD_W_M-PEN_D_M),my(py1),PEN_D_M*PX_PER_M,PEN_W_M*PX_PER_M);
+  const gy1=FIELD_H_M/2-GOAL_W_M/2;
+  ctx.fillStyle="#eee";
+  ctx.fillRect(mx(-0.3),my(gy1),0.3*PX_PER_M,GOAL_W_M*PX_PER_M);
+  ctx.fillRect(mx(FIELD_W_M),my(gy1),0.3*PX_PER_M,GOAL_W_M*PX_PER_M);
+}
+
+function drawOffsideLines(){
+  if(!state.showOffsideLine) return;
+  // YOKEN(side=-1)攻撃時のライン = 相手の2人目
+  const lineA = offsideLineForAttackingSide(-1);
+  ctx.strokeStyle="rgba(255,235,59,0.55)"; ctx.lineWidth=2; ctx.setLineDash([6,4]);
+  ctx.beginPath(); ctx.moveTo(mx(lineA),my(0)); ctx.lineTo(mx(lineA),my(FIELD_H_M)); ctx.stroke();
+  // 相手(side=+1)攻撃時のライン = YOKENの2人目
+  const lineB = offsideLineForAttackingSide(+1);
+  ctx.strokeStyle="rgba(255,138,128,0.45)";
+  ctx.beginPath(); ctx.moveTo(mx(lineB),my(0)); ctx.lineTo(mx(lineB),my(FIELD_H_M)); ctx.stroke();
+  ctx.setLineDash([]);
+  // ラベル
+  ctx.fillStyle="rgba(255,235,59,0.9)"; ctx.font="11px sans-serif"; ctx.textAlign="center";
+  ctx.fillText("YOKEN OFFSIDE", mx(lineA), my(0)-4);
+  ctx.fillStyle="rgba(255,138,128,0.9)";
+  ctx.fillText("OPP OFFSIDE", mx(lineB), my(FIELD_H_M)+14);
+}
+
+function drawPassLines(){
+  if(state.mode!=="tactic") return;
+  const p = state.teamA[state.activeIdx];
+  if(!p||!p.onField) return;
+  state.teamA.forEach(o=>{
+    if(!o.onField||o===p||o.role==="GK") return;
+    const {safety,off} = passSafety(p,o);
+    let col;
+    if(off) col = "rgba(244,67,54,0.85)";
+    else if(safety>0.6) col = "rgba(76,175,80,0.85)";
+    else if(safety>0.3) col = "rgba(255,235,59,0.85)";
+    else col = "rgba(244,67,54,0.85)";
+    ctx.strokeStyle=col; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(mx(p.x),my(p.y)); ctx.lineTo(mx(o.x),my(o.y)); ctx.stroke();
+    // 矢印先
+    ctx.fillStyle=col;
+    ctx.beginPath(); ctx.arc(mx(o.x),my(o.y),4,0,Math.PI*2); ctx.fill();
+  });
+}
+
+function drawPlayer(p, isActive){
+  const x=mx(p.x), y=my(p.y);
+  ctx.fillStyle="rgba(0,0,0,0.3)";
+  ctx.beginPath(); ctx.ellipse(x,y+2,10,4,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=p.color;
+  ctx.beginPath(); ctx.arc(x,y,11,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle=p.role==="GK"?"#fff":"#111";
+  ctx.lineWidth=p.role==="GK"?3:1.5; ctx.stroke();
+  if(isActive){ ctx.strokeStyle="#ffd54f"; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(x,y,16,0,Math.PI*2); ctx.stroke(); }
+  ctx.fillStyle="#fff"; ctx.font="bold 10px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText(p.role, x, y);
+  if(p.side<0){
+    ctx.fillStyle="rgba(255,213,79,0.95)"; ctx.font="bold 11px sans-serif";
+    ctx.fillText(p.name, x, y-20);
+    ctx.fillStyle="rgba(255,255,255,0.75)"; ctx.font="9px sans-serif";
+    ctx.fillText(p.pos||"", x, y-31);
+    // スタミナバー
+    const w=22, h=3;
+    ctx.fillStyle="rgba(0,0,0,0.5)"; ctx.fillRect(x-w/2,y+14,w,h);
+    const col = p.stamina>60?"#4caf50":p.stamina>30?"#ffeb3b":"#f44336";
+    ctx.fillStyle=col; ctx.fillRect(x-w/2,y+14,w*p.stamina/100,h);
+  }
+  if(state.mode==="tactic" && p.side<0){
+    const bx=mx(p.base.x), by=my(p.base.y);
+    ctx.strokeStyle="rgba(255,213,79,0.6)"; ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(bx,by); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle="rgba(255,213,79,0.4)";
+    ctx.beginPath(); ctx.arc(bx,by,8,0,Math.PI*2); ctx.fill();
+  }
+}
+
+function drawBall(b){
+  b = b||ball;
+  const x=mx(b.x), y=my(b.y) - (b.z||0)*6;
+  ctx.fillStyle="rgba(0,0,0,0.35)";
+  ctx.beginPath(); ctx.ellipse(mx(b.x),my(b.y)+1,5,2,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#fff"; ctx.strokeStyle="#000"; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill(); ctx.stroke();
+}
+
+function draw(){
+  drawField();
+  drawOffsideLines();
+  if(state.mode==="tactic"){
+    ctx.fillStyle="rgba(255,255,255,0.04)";
+    [14,28,46].forEach(xc=>{ ctx.fillRect(mx(xc-3),my(0),6*PX_PER_M,FH); });
+  }
+  drawPassLines();
+  state.teamB.forEach(p=> drawPlayer(p,false));
+  state.teamA.forEach((p,i)=> drawPlayer(p,i===state.activeIdx));
+  drawBall();
+  // キックオフ待機の案内
+  if(state.kickoffWaiting){
+    const mine = state.kickoffTeamSide<0;
+    ctx.fillStyle="rgba(0,0,0,0.55)";
+    ctx.fillRect(CV.width/2-210, my(FIELD_H_M/2)-58, 420, 34);
+    ctx.fillStyle = mine ? "#ffd54f" : "#ef9a9a";
+    ctx.font="bold 17px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText(mine ? "▶ キックオフ：パスかドリブルで開始" : "相手ボールのキックオフ…", CV.width/2, my(FIELD_H_M/2)-41);
+  }
+  if(state.messageT>0){
+    ctx.fillStyle="rgba(0,0,0,0.6)";
+    ctx.fillRect(CV.width/2-200,20,400,46);
+    ctx.fillStyle="#ffd54f"; ctx.font="bold 20px sans-serif";
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText(state.message, CV.width/2, 43);
+  }
+  ctx.fillStyle="rgba(255,255,255,0.85)"; ctx.font="bold 13px sans-serif"; ctx.textAlign="left";
+  ctx.fillText("YOKENFC: "+currentFormation+"  |  難易度:"+state.difficulty, 10, CV.height-8);
+}
+
+function drawReplayFrame(){
+  const idx = clamp(state.replay.playIdx, 0, state.replay.buffer.length-1);
+  const fr = state.replay.buffer[idx];
+  if(!fr) return;
+  drawField();
+  // ラインは現状のものでいい
+  // 軌跡: 過去30フレーム分のボール軌跡
+  ctx.strokeStyle="rgba(255,213,79,0.7)"; ctx.lineWidth=2;
+  ctx.beginPath();
+  const start = Math.max(state.replay.playFrom||0, idx-30);
+  for(let i=start;i<=idx;i++){
+    const f = state.replay.buffer[i];
+    if(i===start) ctx.moveTo(mx(f.ball.x),my(f.ball.y));
+    else ctx.lineTo(mx(f.ball.x),my(f.ball.y));
+  }
+  ctx.stroke();
+  // 選手
+  fr.b.forEach(s=>{
+    if(!s.onField) return;
+    ctx.fillStyle=s.color;
+    ctx.beginPath(); ctx.arc(mx(s.x),my(s.y),11,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle=s.role==="GK"?"#fff":"#111"; ctx.lineWidth=1.5; ctx.stroke();
+    ctx.fillStyle="#fff"; ctx.font="bold 10px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText(s.role, mx(s.x), my(s.y));
+  });
+  fr.a.forEach(s=>{
+    if(!s.onField) return;
+    ctx.fillStyle=s.color;
+    ctx.beginPath(); ctx.arc(mx(s.x),my(s.y),11,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle=s.role==="GK"?"#fff":"#111"; ctx.lineWidth=1.5; ctx.stroke();
+    ctx.fillStyle="#fff"; ctx.font="bold 10px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText(s.role, mx(s.x), my(s.y));
+    // 直近の動線(過去20フレーム)
+    ctx.strokeStyle="rgba(66,165,245,0.5)"; ctx.lineWidth=1.5;
+    ctx.beginPath();
+    const st=Math.max(state.replay.playFrom||0, idx-20);
+    for(let i=st;i<=idx;i++){
+      const f=state.replay.buffer[i]; const sp=f.a[fr.a.indexOf(s)]; if(!sp) continue;
+      if(i===st) ctx.moveTo(mx(sp.x),my(sp.y)); else ctx.lineTo(mx(sp.x),my(sp.y));
+    }
+    ctx.stroke();
+  });
+  drawBall(fr.ball);
+  // ラベル
+  ctx.fillStyle="rgba(106,27,154,0.8)"; ctx.fillRect(20,20,260,40);
+  ctx.fillStyle="#fff"; ctx.font="bold 16px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="middle";
+  ctx.fillText("⏪ REPLAY (0.3x)", 32, 42);
+}
+
+// 初期フレームを即描画(rAFが動かない環境でも盤面は出る)
+draw();
+
+// メインループ起動。requestAnimationFrameが止まる環境(一部の簡易プレビュー)では
+// setIntervalにフォールバックして動かす。
+let rafTicked = false;
+function loopRAF(now){ rafTicked = true; loop(now); }
+requestAnimationFrame(loopRAF);
+// 起動から1秒たってもrAFが一度も呼ばれなければ、タイマー駆動に切替
+setTimeout(()=>{
+  if(!rafTicked){
+    let t0 = performance.now();
+    setInterval(()=>{ const n=performance.now(); loop(n); }, 1000/30);
+  }
+}, 1000);
+</script>
+</body>
+</html>
