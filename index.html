@@ -12,14 +12,15 @@
           aspect-ratio:1120/680;max-width:calc(100vw - 8px);max-height:72vh;width:auto;height:auto}
   /* スマホ: 余白を詰めてフィールドを大きく */
   body.touch #wrap{gap:2px;padding:2px}
-  body.touch canvas{max-height:80vh}
-  /* 横向き: フィールドを画面いっぱいに */
+  body.touch canvas{max-height:80svh;max-height:80dvh}
+  /* 横向き: フィールドを画面の表示領域(dvh)にぴったり収める */
   @media (orientation:landscape){
-    body.touch #wrap{gap:0;padding:0}
-    body.touch canvas{max-height:100vh;max-width:100vw;border-width:0}
+    body.touch #wrap{gap:0;padding:0;justify-content:center;min-height:100svh;min-height:100dvh}
+    /* 100vhはiOSのツールバー込みで大きすぎるため dvh/svh を使用。両constraintで全体が必ず収まる */
+    body.touch canvas{max-height:100svh;max-height:100dvh;max-width:100vw;border-width:0}
     body.touch #hud{display:none}            /* 横向きはHUDを隠して全画面 */
     body.touch #bench{display:none}
-    body.touch #touchUI{height:150px}
+    body.touch #touchUI{height:130px}
   }
   /* 縦向きの案内オーバーレイ */
   #rotateHint{display:none}
@@ -33,11 +34,11 @@
   /* ===== タッチ操作UI (スマホ時のみ表示) ===== */
   #touchUI{display:none;position:fixed;left:0;right:0;bottom:0;height:170px;pointer-events:none;z-index:50}
   body.touch #touchUI{display:block}
-  #joy{position:absolute;left:18px;bottom:18px;width:130px;height:130px;border-radius:50%;
+  #joy{position:absolute;left:calc(18px + env(safe-area-inset-left));bottom:calc(18px + env(safe-area-inset-bottom));width:130px;height:130px;border-radius:50%;
        background:rgba(255,255,255,0.10);border:2px solid rgba(255,255,255,0.3);pointer-events:auto;touch-action:none}
   #stick{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
          background:rgba(255,213,79,0.85);border:2px solid #fff;transition:none}
-  #actbtns{position:absolute;right:14px;bottom:14px;display:grid;grid-template-columns:74px 74px;gap:10px;pointer-events:auto}
+  #actbtns{position:absolute;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:grid;grid-template-columns:74px 74px;gap:10px;pointer-events:auto}
   .abtn{width:74px;height:74px;border-radius:50%;border:2px solid #fff;font-size:14px;font-weight:bold;color:#fff;
         display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;touch-action:none;user-select:none}
   #bPass{background:rgba(25,118,210,0.85)}
@@ -653,11 +654,25 @@ function updatePlayer(p, dt, isUser){
     tx = p.x + dirX*5;
     ty = p.y + (FIELD_H_M/2 - p.y)*0.05;
     const {opp,d} = nearestOpponent(p);
-    if(d<2.5 && p.cooldown<=0){
+
+    // パス判断: プレッシャー時に加え、約1秒ごとに「良い前進パス」を探して配球する
+    p._passTimer = (p._passTimer||0) - dt;
+    const pressured = d < 3.5;
+    if(p.cooldown<=0 && (pressured || p._passTimer<=0)){
+      p._passTimer = 0.7 + Math.random()*0.6;
       const mate = pickBestPassTarget(p);
       if(mate){
-        passTo(p, mate);
-        p.cooldown=0.5;
+        const sf = passSafety(p, mate).safety;
+        const mateAdvance = (mate.x - p.x) * (-p.side); // 前方に進む味方なら正
+        // プレッシャー時: そこそこ安全ならパス / 非プレッシャー時: 安全な前進パスがあれば配球
+        if( (pressured && sf > 0.30) || (!pressured && sf > 0.55 && mateAdvance > 3) ){
+          passTo(p, mate);
+          p.cooldown = 0.5;
+        } else if(pressured && d < 1.6){
+          // 強く詰められて安全な逃げ道がない → 最善手で逃がす(奪われ防止)
+          passTo(p, mate);
+          p.cooldown = 0.5;
+        }
       }
     }
     const distGoal = Math.abs(goalX-p.x);
@@ -762,6 +777,7 @@ function pickBestPassTarget(p){
     if(d>24) score -= (d-24)*0.05;            // 遠すぎ減点
     if(d<3.5) score -= (3.5-d)*0.08;          // 近すぎ減点(密集回避)
     if(o.role==="GK") score -= 0.8;           // GKへの下げは最終手段
+    if(o===ball.lastKicker) score -= 0.5;     // 直前にパスをくれた相手への即返しを抑制
     if(score>bs){ bs=score; best=o; }
   });
   return best;
