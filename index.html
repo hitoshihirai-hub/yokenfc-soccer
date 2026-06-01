@@ -7,7 +7,28 @@
 <style>
   html,body{margin:0;padding:0;background:#1b1b1b;color:#eee;font-family:"Segoe UI","Yu Gothic UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
   #wrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px}
-  canvas{background:#2e7d32;border:2px solid #111;display:block;touch-action:none;width:min(100vw - 8px, 1120px);height:auto}
+  /* アスペクト比を保ったまま、画面に収まる最大サイズに */
+  canvas{background:#2e7d32;border:2px solid #111;display:block;touch-action:none;
+          aspect-ratio:1120/680;max-width:calc(100vw - 8px);max-height:72vh;width:auto;height:auto}
+  /* スマホ: 余白を詰めてフィールドを大きく */
+  body.touch #wrap{gap:2px;padding:2px}
+  body.touch canvas{max-height:80vh}
+  /* 横向き: フィールドを画面いっぱいに */
+  @media (orientation:landscape){
+    body.touch #wrap{gap:0;padding:0}
+    body.touch canvas{max-height:100vh;max-width:100vw;border-width:0}
+    body.touch #hud{display:none}            /* 横向きはHUDを隠して全画面 */
+    body.touch #bench{display:none}
+    body.touch #touchUI{height:150px}
+  }
+  /* 縦向きの案内オーバーレイ */
+  #rotateHint{display:none}
+  body.touch #rotateHint{display:none}
+  @media (orientation:portrait){
+    body.touch #rotateHint{display:flex;position:fixed;top:0;left:0;right:0;
+      background:rgba(106,27,154,0.92);color:#fff;padding:6px 10px;font-size:13px;font-weight:bold;
+      align-items:center;justify-content:center;gap:8px;z-index:80}
+  }
 
   /* ===== タッチ操作UI (スマホ時のみ表示) ===== */
   #touchUI{display:none;position:fixed;left:0;right:0;bottom:0;height:170px;pointer-events:none;z-index:50}
@@ -73,6 +94,9 @@
     <div>戦術モード: クリックで選手の基準位置をドラッグ。アクティブ選手から各味方への<b>パスコース</b>が色分け表示 (緑=安全, 黄=リスク, 赤=遮断)。</div>
   </div>
 </div>
+
+<!-- 縦向き時の案内 -->
+<div id="rotateHint">📱 スマホは横向きにすると大きく表示されます</div>
 
 <!-- スマホ用タッチ操作 -->
 <div id="touchUI">
@@ -356,15 +380,49 @@ const touchVec = {x:0, y:0, active:false};
   function bindBtn(id, downFn){
     const el = document.getElementById(id);
     if(!el) return;
-    const handler = e=>{ e.preventDefault(); downFn(); };
+    let lastT = 0;
+    const handler = e=>{
+      e.preventDefault(); e.stopPropagation();
+      const now = performance.now();
+      if(now - lastT < 120) return;   // touchstart/mousedown 二重発火を抑止
+      lastT = now;
+      downFn();
+    };
     el.addEventListener("touchstart", handler, {passive:false});
+    el.addEventListener("pointerdown", handler);
     el.addEventListener("mousedown", handler);
   }
-  bindBtn("bPass",  ()=>{ keys[" "]=true; });      // パス/タックル/トラップ
-  bindBtn("bShoot", ()=>{ keys["shift"]=true; });  // シュート
+  bindBtn("bPass",  ()=>{ doPass(); });            // パス/タックル/トラップ
+  bindBtn("bShoot", ()=>{ doShoot(); });           // シュート
   bindBtn("bSwitch",()=>{ switchPlayer(); });      // 選手切替
   bindBtn("bTact",  ()=>{ toggleMode(); });        // 戦術モード切替
 })();
+
+// タッチ用: 操作中選手のパス/シュートを即実行(キー入力に依存しない)
+function doPass(){
+  const p = state.teamA[state.activeIdx];
+  if(!p || !p.onField) return;
+  if(ball.owner===p){
+    const mate = pickBestPassTarget(p);
+    if(mate){ passTo(p, mate); showMsg("パス → "+mate.name, 1.0); }
+  } else if(ball.owner && ball.owner.side!==p.side && dist(p,ball.owner)<TACKLE_RANGE){
+    attemptTackle(p, ball.owner); p.cooldown=0.5;
+  } else if(!ball.owner && dist(p,ball)<CONTROL_RANGE){
+    ball.owner=p; ball.vx=ball.vy=0; ball.captureLock=0;
+  } else {
+    // ボールが遠いときは近い味方に操作を移しておく(使い勝手向上)
+    switchPlayer();
+  }
+}
+function doShoot(){
+  const p = state.teamA[state.activeIdx];
+  if(!p || !p.onField) return;
+  if(ball.owner===p){
+    const gx = attackingGoalX(p.side);
+    kickBall(p, gx, FIELD_H_M/2+(Math.random()-0.5)*1.5, KICK_SHOOT, true);
+    showMsg("シュート！", 1.0);
+  }
+}
 
 function togglePause(){ state.paused = !state.paused; }
 function toggleMode(){
